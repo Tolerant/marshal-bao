@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маршал Бао: держать бункер!</title>
+<meta name="claude:search" content="Браузерная игра в жанре tower defense: пухлый вымышленный маршал защищает бункер от пехоты и танков. Игрок ставит и прокачивает турели, вызывает авиаудар и ядерку, открывает улучшения между боями. Мультяшная графика, 8-битная заставка и чиптюн-музыка.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="1280" height="720"></canvas>
+  <div id="hud" class="hidden">
+    <div class="chip left">💵 <b id="h-cash">0</b></div>
+    <div id="bars">
+      <div class="bar hp"><div id="h-hp"></div><span id="h-hptext"></span></div>
+      <div id="h-wave"></div>
+    </div>
+    <button id="b-wave" class="btn small"></button>
+    <div id="buttons">
+      <button id="b-speed" class="sq" title="Скорость (F)">×1</button>
+      <button id="b-retro" class="sq" title="Пиксели 8 бит (V)">8bit</button>
+      <button id="b-mute" class="sq" title="Звук (M)">♪</button>
+      <button id="b-pause" class="sq" title="Пауза (Esc)">❚❚</button>
+    </div>
+    <div id="boss">
+      <canvas id="face" width="160" height="160"></canvas>
+      <div id="bubble" class="hidden"></div>
+    </div>
+    <button id="b-air" class="ability"><div class="fill"></div><span>✈<br>АВИАУДАР<small>1</small></span></button>
+    <button id="b-nuke" class="ability"><div class="fill"></div><span>☢<br>ЯДЕРКА<small>2</small></span></button>
+    <div id="menu" class="hidden"></div>
+  </div>
+  <div id="screen" class="screen"></div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/art.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
