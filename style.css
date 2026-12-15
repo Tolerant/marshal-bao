@@ -121,7 +121,8 @@ button:disabled { cursor: default; }
 html, body { height: 100%; }
 body { position: fixed; inset: 0; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
 #rotate { display: none; position: fixed; inset: 0; z-index: 99; background: #120d18; align-items: center; justify-content: center; text-align: center; font-size: 28px; font-weight: bold; line-height: 1.6; padding: 30px; }
-@media (orientation: portrait) and (max-width: 900px) { #rotate { display: flex; } }
+/* Только для сенсорных экранов: узкое окно браузера на компьютере не считается телефоном. */
+@media (orientation: portrait) and (pointer: coarse) and (max-width: 900px) { #rotate { display: flex; } }
 @media (pointer: coarse) {
   .sq { width: 62px; height: 62px; font-size: 24px; }
   #buttons { gap: 10px; }
