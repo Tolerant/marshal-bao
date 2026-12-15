@@ -4,17 +4,40 @@ const SS = (globalThis.SS = globalThis.SS || {});
 SS.W = 1280;
 SS.H = 720;
 SS.BASE = { x: 1090, y: 380, r: 62 };
+// Какие враги уже встречались игроку: подсказка про нового врага показывается один раз.
+SS.seen = new Set();
 
 // threat — сколько «очков волны» стоит враг. range — с какой дистанции стреляет по бункеру.
 SS.ENEMIES = {
-  soldier: { threat: 1,  hp: 14,   speed: 36, dmg: 1,  cash: 4,   r: 11, range: 120, rate: 1.4 },
-  runner:  { threat: 1,  hp: 9,    speed: 66, dmg: 1,  cash: 4,   r: 10, rate: 0.9 },
-  shield:  { threat: 3,  hp: 40,   speed: 27, dmg: 2,  cash: 9,   r: 13, armor: 2, rate: 1.2 },
-  moto:    { threat: 3,  hp: 30,   speed: 92, dmg: 3,  cash: 10,  r: 15, vehicle: true, rate: 1.2 },
-  apc:     { threat: 7,  hp: 110,  speed: 46, dmg: 4,  cash: 22,  r: 23, vehicle: true, armor: 1, range: 150, rate: 1.6, cargo: 4 },
-  tank:    { threat: 14, hp: 300,  speed: 24, dmg: 9,  cash: 45,  r: 29, vehicle: true, armor: 3, range: 190, rate: 2.8, shell: true },
-  heli:    { threat: 8,  hp: 80,   speed: 50, dmg: 3,  cash: 28,  r: 21, vehicle: true, flying: true, range: 200, rate: 1.5 },
-  mega:    { threat: 0,  hp: 3500, speed: 18, dmg: 18, cash: 300, r: 58, vehicle: true, armor: 4, range: 240, rate: 3, shell: true, boss: true },
+  soldier:  { threat: 1,  hp: 14,   speed: 36,  dmg: 1,  cash: 4,   r: 11, range: 120, rate: 1.4, name: 'Пехота', icon: '🪖' },
+  runner:   { threat: 1,  hp: 9,    speed: 66,  dmg: 1,  cash: 4,   r: 10, rate: 0.9, name: 'Штурмовики', icon: '🏃' },
+  shield:   { threat: 3,  hp: 40,   speed: 27,  dmg: 2,  cash: 9,   r: 13, armor: 2, rate: 1.2, name: 'Щитоносцы', icon: '🛡️',
+              hint: 'Щитоносцы режут слабые пули. Бери бронебойные и взрывы.' },
+  moto:     { threat: 3,  hp: 30,   speed: 92,  dmg: 3,  cash: 10,  r: 15, vehicle: true, rate: 1.2, name: 'Мотоциклы', icon: '🏍️',
+              hint: 'Мотоциклы быстрые: нужны турели с большим радиусом.' },
+  kamikaze: { threat: 2,  hp: 12,  speed: 108, dmg: 10, cash: 6,   r: 10, suicide: true, name: 'Сапёры', icon: '💣',
+              hint: 'Сапёры бегут подрывать бункер. Убей их до подхода!' },
+  medic:    { threat: 4,  hp: 36,   speed: 30,  dmg: 1,  cash: 12,  r: 12, rate: 1.4, heal: 9, aura: 120, name: 'Медики', icon: '➕',
+              hint: 'Медики лечат всех вокруг. Бей их первыми.' },
+  apc:      { threat: 7,  hp: 110,  speed: 46,  dmg: 4,  cash: 22,  r: 23, vehicle: true, armor: 1, range: 150, rate: 1.6, cargo: 4, name: 'БТР', icon: '🚐',
+              hint: 'БТР везёт десант: после взрыва выскочат четыре солдата.' },
+  ghost:    { threat: 4,  hp: 24,   speed: 58,  dmg: 2,  cash: 10,  r: 11, rate: 1.1, stealth: true, name: 'Невидимки', icon: '👻',
+              hint: 'Невидимки: пулемёты и ракеты их не видят. Нужны Тесла, миномёт, бомбы и танки.' },
+  tank:     { threat: 14, hp: 300,  speed: 24,  dmg: 9,  cash: 45,  r: 29, vehicle: true, armor: 3, range: 190, rate: 2.8, shell: true, name: 'Танки', icon: '🚛',
+              hint: 'Танки бьют по бункеру издали и носят толстую броню.' },
+  heli:     { threat: 8,  hp: 80,   speed: 50,  dmg: 3,  cash: 28,  r: 21, vehicle: true, flying: true, range: 200, rate: 1.5, name: 'Вертолёты', icon: '🚁',
+              hint: 'Вертолёты летят напрямик. Огнемёт и гаубица по воздуху не бьют.' },
+  commander:{ threat: 5,  hp: 70,   speed: 32,  dmg: 1,  cash: 16,  r: 12, rate: 1.4, haste: 1.35, aura: 130, name: 'Командиры', icon: '🚩',
+              hint: 'Командир ускоряет колонну вокруг себя. Убери знамя.' },
+  drone:    { threat: 3,  hp: 10,   speed: 88,  dmg: 6,  cash: 8,   r: 11, vehicle: true, flying: true, suicide: true, name: 'Дроны', icon: '🛸',
+              hint: 'Дроны-камикадзе летят прямо в бункер. Нужны пулемёты и ракеты.' },
+  shieldgen:{ threat: 6,  hp: 70,   speed: 28,  dmg: 1,  cash: 20,  r: 14, vehicle: true, shieldAura: true, aura: 110, name: 'Щитовые дроны', icon: '🔰',
+              hint: 'Щитовой дрон вдвое режет урон вокруг. Убей его первым.' },
+  juggernaut:{ threat: 22, hp: 700,  speed: 17,  dmg: 6,  cash: 90,  r: 30, armor: 4, rate: 1.6, scale: 1.8, noStun: true, name: 'Громилы', icon: '🦍',
+              hint: 'Громила почти неубиваем и не боится оглушения. Бери бронебойные и бомбы.' },
+  matryoshka:{ threat: 18, hp: 520,  speed: 30,  dmg: 8,  cash: 55,  r: 32, vehicle: true, armor: 2, range: 170, rate: 2.2, cargo: 2, cargoType: 'apc', name: 'Мега-БТР', icon: '🪆',
+              hint: 'Мега-БТР при смерти выпускает два БТР, а те десант.' },
+  mega:     { threat: 0,  hp: 3500, speed: 18,  dmg: 18, cash: 300, r: 58, vehicle: true, armor: 4, range: 240, rate: 3, shell: true, boss: true, name: 'Босс', icon: '👹' },
 };
 
 const B = [1090, 380];
@@ -31,20 +54,21 @@ const P = {
   sw:     [[240, 780], [240, 690], [340, 590], [440, 590], [520, 670], [620, 670], [700, 590], [880, 590], B],
 };
 SS.PATHS = P;
+P.west_a.label = 'запада'; P.west_b.label = 'запада'; P.nw.label = 'северо-запада'; P.sw.label = 'юго-запада';
 
 SS.LEVELS = [
   { name: 'Пустыня Песчаной Бури', paths: [P.west_a], waves: 6, size: 1.3, hp: 1.15, cash: 240,
     types: ['soldier', 'runner', 'moto'], ground: '#d9a45c', road: '#8d8479', deco: 'cactus' },
   { name: 'Рисовые холмы', paths: [P.west_b, P.nw], waves: 7, size: 1.7, hp: 1.55, cash: 260,
-    types: ['soldier', 'runner', 'moto', 'shield'], ground: '#6f9f4a', road: '#b08d60', deco: 'palm' },
+    types: ['soldier', 'runner', 'kamikaze', 'moto', 'shield'], ground: '#6f9f4a', road: '#b08d60', deco: 'palm' },
   { name: 'Снежный перевал', paths: [P.west_a, P.sw], waves: 8, size: 2.1, hp: 2, cash: 290,
-    types: ['soldier', 'runner', 'moto', 'shield', 'apc'], ground: '#cfdde8', road: '#7d8894', deco: 'pine' },
+    types: ['soldier', 'runner', 'kamikaze', 'moto', 'shield', 'medic', 'apc'], ground: '#cfdde8', road: '#7d8894', deco: 'pine' },
   { name: 'Нефтяные промыслы', paths: [P.nw, P.west_b, P.sw], waves: 9, size: 2.5, hp: 2.6, cash: 330,
-    types: ['soldier', 'runner', 'moto', 'shield', 'apc', 'tank'], ground: '#8a7560', road: '#4f4a52', deco: 'derrick' },
+    types: ['soldier', 'runner', 'moto', 'shield', 'medic', 'apc', 'ghost', 'tank'], ground: '#8a7560', road: '#4f4a52', deco: 'derrick' },
   { name: 'Джунгли', paths: [P.nw, P.west_a, P.sw], waves: 10, size: 2.9, hp: 3.2, cash: 370,
-    types: ['soldier', 'runner', 'moto', 'shield', 'apc', 'tank', 'heli'], ground: '#3f7347', road: '#9c7a52', deco: 'palm' },
-  { name: 'Столица, ночь', paths: [P.nw, P.west_b, P.sw], waves: 11, size: 3, hp: 3.45, cash: 420, boss: true,
-    types: ['soldier', 'runner', 'moto', 'shield', 'apc', 'tank', 'heli'], ground: '#4a4d66', road: '#2d2c3d', deco: 'building', night: true },
+    types: ['soldier', 'runner', 'moto', 'shield', 'medic', 'apc', 'tank', 'heli', 'commander', 'drone', 'ghost', 'juggernaut'], ground: '#3f7347', road: '#9c7a52', deco: 'palm' },
+  { name: 'Столица, ночь', paths: [P.nw, P.west_b, P.sw], waves: 11, size: 2.5, hp: 3.1, cash: 420, boss: true,
+    types: ['soldier', 'runner', 'moto', 'shield', 'medic', 'apc', 'ghost', 'tank', 'heli', 'drone', 'commander', 'shieldgen', 'juggernaut', 'matryoshka'], ground: '#4a4d66', road: '#2d2c3d', deco: 'building', night: true },
 ];
 
 // air — может ли турель бить по вертолётам. Это главный выбор: огнемёт и гаубица только по земле.
@@ -52,7 +76,7 @@ SS.TURRETS = {
   mg:     { name: 'Пулемёт',   cost: 60,  dmg: 4,  cd: 0.22, range: 170, icon: '🔫', air: true,  note: 'один враг, бьёт и по воздуху' },
   flame:  { name: 'Огнемёт',   cost: 110, dmg: 5,  cd: 0.16, range: 130, icon: '🔥', air: false, note: 'конус огня, только по земле' },
   rocket: { name: 'Ракетница', cost: 140, dmg: 34, cd: 1.6,  range: 260, blast: 55, icon: '🚀', air: true,  note: 'взрыв по площади, бьёт и по воздуху' },
-  tesla:  { name: 'Тесла',     cost: 190, dmg: 20, cd: 0.95, range: 180, chain: 4, icon: '⚡', air: true,  note: 'молния по цепочке, бьёт и по воздуху' },
+  tesla:  { name: 'Тесла',     cost: 190, dmg: 20, cd: 0.95, range: 180, chain: 4, icon: '⚡', air: true,  note: 'молния по цепочке, бьёт по воздуху и видит невидимок', detect: true },
   cannon: { name: 'Гаубица',   cost: 250, dmg: 85, cd: 3.2,  range: 350, blast: 80, icon: '💣', air: false, note: 'тяжёлый взрыв, только по земле' },
 };
 

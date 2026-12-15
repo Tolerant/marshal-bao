@@ -86,6 +86,8 @@
         this.allies.push({ x: BASE.x + Math.cos(a) * 92, y: BASE.y + Math.sin(a) * 92, cd: rand(0, 1), aim: Math.PI, flash: 0, skin: i % 3 });
       }
       this.tank = stats.tank ? { x: BASE.x - 10, y: BASE.y + 112, cd: 1, aim: Math.PI, flash: 0 } : null;
+      this.banner = null;
+      this.plan = this.planWave(0);
     }
 
     emit(name) {
@@ -95,40 +97,73 @@
     react(name, t = 2) { this.mood = { name, t }; }
 
     // ---------- волны ----------
-    makeWave(i) {
+    // Волна планируется заранее: игрок видит, с каких дорог и кто придёт, и успевает перестроиться.
+    planWave(i) {
       const L = this.level;
-      // Новые типы открываются по ходу уровня.
-      const open = L.types.slice(0, Math.max(2, Math.ceil(L.types.length * (i + 2) / (L.waves + 1))));
+      const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+      const open = L.types.slice(0, Math.max(3, Math.ceil(L.types.length * (i + 2) / (L.waves + 1))));
+      const lanes = L.paths.slice(0, Math.min(L.paths.length, 1 + Math.ceil(i / 2)));
       let budget = (9 + i * 6) * L.size;
-      const list = [];
+      const counts = {};
+      const add = (type) => { counts[type] = (counts[type] || 0) + 1; budget -= ENEMIES[type].threat; };
+      // Каждая волна с «лицом»: почти половина бюджета уходит на один тип, чаще самый новый.
+      const focus = Math.random() < 0.65 ? open[open.length - 1] : pick(open);
+      for (let f = budget * 0.45; f > 0 && ENEMIES[focus].threat <= budget + 2; f -= ENEMIES[focus].threat) add(focus);
       while (budget > 0) {
         const pool = open.filter((t) => ENEMIES[t].threat <= budget + 2);
-        const type = pool.length ? pool[(Math.random() * pool.length) | 0] : 'soldier';
-        const n = ENEMIES[type].threat < 3 ? 4 : 1;
-        for (let k = 0; k < n; k++) list.push(type);
-        budget -= ENEMIES[type].threat * n;
+        add(pool.length ? pick(pool) : 'soldier');
       }
-      if (L.boss && i === L.waves - 1) list.push('mega');
-      return list;
+      if (L.boss && i === L.waves - 1) counts.mega = 1;
+
+      // Группы по дорогам: на каждой дороге свой ритм, поэтому с разных сторон давят одновременно.
+      const entries = [], summary = new Map(), laneT = new Map();
+      for (const [type, n] of Object.entries(counts)) {
+        const d = ENEMIES[type], size = d.threat < 3 ? 6 : d.threat < 7 ? 3 : 1;
+        for (let left = n; left > 0; left -= size) {
+          const path = type === 'mega' ? lanes[0] : pick(lanes);
+          const k = Math.min(size, left);
+          let t = laneT.get(path) ?? rand(0, 2);
+          for (let j = 0; j < k; j++) {
+            entries.push({ type, path, delay: type === 'mega' ? 2 : t });
+            t += d.vehicle || d.flying ? 0.9 : 0.35;
+          }
+          laneT.set(path, t + 1);
+          const sum = summary.get(path) || {};
+          sum[type] = (sum[type] || 0) + k;
+          summary.set(path, sum);
+        }
+      }
+      const totals = {};
+      for (const e of entries) totals[e.type] = (totals[e.type] || 0) + 1;
+      const types = Object.keys(totals).sort((a, b) => ENEMIES[b].threat - ENEMIES[a].threat);
+      return { entries, summary, totals, types, text: types.map((t) => ENEMIES[t].icon + '×' + totals[t]).join(' '), boss: !!counts.mega };
     }
 
     callWave() {
       if (this.over || this.wave >= this.level.waves) return;
       const bonus = this.wave ? Math.round(Math.max(0, this.waveTimer) * 3) : 0;
       this.cash += bonus;
-      const i = this.wave++;
-      const paths = this.level.paths;
-      const list = this.makeWave(i);
-      const open = Math.min(paths.length, 1 + Math.ceil(i / 2));
-      let delay = 0;
-      for (const type of list) {
-        const boss = type === 'mega';
-        this.queue.push({ type, delay: boss ? 2 : delay, path: paths[boss ? 0 : (Math.random() * open) | 0], wave: i });
-        delay += ENEMIES[type].vehicle ? 0.9 : 0.35;
+      const plan = this.plan, i = this.wave++;
+      let last = 0;
+      for (const e of plan.entries) {
+        this.queue.push({ type: e.type, delay: e.delay, path: e.path, wave: i });
+        last = Math.max(last, e.delay);
       }
-      this.waveTimer = delay + 16;
-      this.emit(list.includes('mega') ? 'boss' : 'wave');
-      sfx(list.includes('mega') ? 'siren' : 'horn');
+      this.waveTimer = last + 16;
+
+      // Баннер: откуда идут и кто новый. Подсказка про каждый новый тип показывается один раз.
+      const dirs = [...plan.summary.keys()].map((p) => p.label).filter((v, k, a) => a.indexOf(v) === k);
+      const fresh = this.demo ? [] : plan.types.filter((t) => ENEMIES[t].hint && !SS.seen.has(t));
+      fresh.forEach((t) => SS.seen.add(t));
+      const dirText = dirs.length > 1 ? dirs.slice(0, -1).join(', ') + ' и ' + dirs[dirs.length - 1] : dirs[0];
+      this.banner = {
+        t: fresh.length ? 7 : 3.5, title: 'Волна ' + (i + 1) + ' из ' + this.level.waves, sub: 'идут с ' + dirText, list: plan.text,
+        hint: fresh.length ? ENEMIES[fresh[0]].icon + ' ' + ENEMIES[fresh[0]].hint : '',
+      };
+      this.plan = this.wave < this.level.waves ? this.planWave(this.wave) : null;
+      this.emit(plan.boss ? 'boss' : 'wave');
+      if (fresh.length) this.emit('newenemy');
+      sfx(plan.boss ? 'siren' : 'horn');
     }
 
     spawn(type, path, at, wave = this.wave - 1) {
@@ -148,6 +183,7 @@
     // ---------- урон и смерть ----------
     damage(e, amount, from, pierce) {
       if (e.dead) return;
+      if (e.shield > 0) amount *= 0.5;
       const dealt = pierce ? amount : Math.max(amount * 0.2, amount - (e.d.armor || 0));
       e.hp -= dealt;
       e.hit = 0.09;
@@ -170,7 +206,7 @@
         this.wrecks.push({ x: e.x, y: e.y, type: e.type, a: e.a, t: e.d.boss ? 12 : 5, smoke: 0, fall: e.d.flying ? 40 : 0 });
         this.debris(e.x, e.y, e.d.boss ? 40 : 10);
         if (e.d.cargo) {
-          for (let i = 0; i < e.d.cargo; i++) this.spawn('soldier', e.path, { x: e.x + rand(-24, 24), y: e.y + rand(-20, 20), wp: e.wp, travel: e.travel });
+          for (let i = 0; i < e.d.cargo; i++) this.spawn(e.d.cargoType || 'soldier', e.path, { x: e.x + rand(-24, 24), y: e.y + rand(-20, 20), wp: e.wp, travel: e.travel });
         }
         if (e.d.boss) {
           for (let i = 0; i < 7; i++) this.fx.push({ kind: 'later', x: e.x + rand(-70, 70), y: e.y + rand(-50, 50), r: rand(50, 100), t: 0, dur: 0.15 + i * 0.18 });
@@ -382,10 +418,10 @@
     }
 
     // Ближе всех к бункеру из тех, кто в радиусе.
-    target(x, y, range, air = true) {
+    target(x, y, range, air = true, detect = false) {
       let best = null, bd = Infinity;
       for (const e of this.enemies) {
-        if (e.dead || (!air && e.d.flying) || e.x < 0 || e.x > W || e.y < 0 || e.y > H) continue;
+        if (e.dead || (!air && e.d.flying) || (e.d.stealth && !detect) || e.x < 0 || e.x > W || e.y < 0 || e.y > H) continue;
         if (Math.hypot(e.x - x, e.y - y) > range) continue;
         const d = Math.hypot(e.x - BASE.x, e.y - BASE.y);
         if (d < bd) { bd = d; best = e; }
@@ -447,11 +483,26 @@
 
     // ---------- обновление ----------
     updateEnemies(dt) {
+      // Ауры: медики лечат, командиры ускоряют, щитовые дроны режут урон.
+      for (const s of this.enemies) {
+        if (s.dead || !s.d.aura) continue;
+        for (const o of this.enemies) {
+          if (o === s || o.dead || Math.hypot(o.x - s.x, o.y - s.y) > s.d.aura) continue;
+          if (s.d.heal) {
+            if (o.hp < o.max && Math.random() < dt * 4 && this.parts.length < 700) this.parts.push({ kind: 'spark', x: o.x + rand(-6, 6), y: o.y - 10, vx: 0, vy: -40, t: 0.4, size: 3, color: '#6bff8a', rot: 0 });
+            o.hp = Math.min(o.max, o.hp + s.d.heal * dt);
+          }
+          if (s.d.haste) o.haste = 0.25;
+          if (s.d.shieldAura) o.shield = 0.25;
+        }
+      }
       for (const e of this.enemies) {
         if (e.dead) continue;
         e.hit -= dt;
         e.flash -= dt;
         if (e.stun > 0) e.stun -= dt;
+        if (e.haste > 0) e.haste -= dt;
+        if (e.shield > 0) e.shield -= dt;
         if (e.burn) {
           e.burn.t -= dt;
           e.hp -= e.burn.dps * dt;
@@ -462,6 +513,13 @@
         const db = Math.hypot(e.x - BASE.x, e.y - BASE.y);
         const range = e.d.range || BASE.r + e.r;
         e.firing = db <= Math.max(range, BASE.r + e.r) + 3;
+        if (e.firing && e.d.suicide) {
+          // Сапёры и дроны взрываются о бункер.
+          this.hurt(e.d.dmg);
+          e.dead = true;
+          this.explode(e.x, e.y - (e.d.flying ? 20 : 0), 34);
+          continue;
+        }
         if (e.firing) {
           e.aim = Math.atan2(BASE.y - e.y, BASE.x - e.x);
           e.a = e.aim;
@@ -489,7 +547,7 @@
           turn = Math.atan2(Math.sin(turn), Math.cos(turn));
           e.a += turn * Math.min(1, dt * 9);
           e.aim = e.a;
-          const sp = e.speed * (e.stun > 0 ? (e.d.boss ? 0.5 : 0.08) : 1);
+          const sp = e.speed * (e.stun > 0 && !e.d.noStun ? (e.d.boss ? 0.5 : 0.08) : 1) * (e.haste > 0 ? e.d.haste ? 1 : 1.35 : 1);
           e.x += Math.cos(a) * sp * dt;
           e.y += Math.sin(a) * sp * dt;
           e.phase += dt * e.speed * 0.22;
@@ -612,6 +670,7 @@
       this.mood.t -= dt;
       if (this.mood.t <= 0) this.mood.name = 'idle';
       this.baseHit -= dt;
+      if (this.banner) this.banner.t -= dt;
     }
 
     update(dt) {
@@ -658,7 +717,7 @@
         tr.flash -= dt;
         if (tr.cd > 0) continue;
         const st = SS.turretStats(tr.type, tr.lvl, this.s, tr.spec);
-        const e = this.target(tr.x, tr.y, st.range, TURRETS[tr.type].air);
+        const e = this.target(tr.x, tr.y, st.range, TURRETS[tr.type].air, TURRETS[tr.type].detect);
         if (e) { tr.cd = st.cd; this.fire(tr, e, st); }
       }
 
@@ -701,7 +760,7 @@
     }
 
     medals() {
-      const part = Math.floor(this.kills / 6) + this.wave * 2;
+      const part = Math.floor(this.kills / 3) + this.wave * 3;
       return this.over === 'win' ? part + 20 + this.index * 15 : part;
     }
   }

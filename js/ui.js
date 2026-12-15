@@ -11,6 +11,7 @@
 
   let save = fresh();
   try { save = { ...save, ...JSON.parse(localStorage.getItem(SAVE_KEY)) }; } catch {}
+  SS.seen = new Set(save.seen || []);
   const store = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} };
 
   let battle = null, bg = null, decal = null, paused = false, speed = 1, overT = 0, resultShown = false;
@@ -35,6 +36,7 @@
   function say(kind, force) {
     if (bubbleT > 0 && !force) return;
     const list = LINES[kind];
+    if (!list) return;
     $('bubble').textContent = list[(Math.random() * list.length) | 0];
     $('bubble').classList.remove('hidden');
     bubbleT = 2.8;
@@ -65,6 +67,7 @@
   // Живой фон меню: бой идёт сам.
   function startDemo() {
     demo = new SS.Battle(3, SS.computeStats({ hp: 6, regen: 3, guards: 4, tank: 1, tdmg: 3 }));
+    demo.demo = true;
     const types = ['mg', 'rocket', 'flame', 'tesla', 'cannon'];
     demo.pads.forEach((p, i) => { demo.cash = 9999; demo.build(p, types[i % 5]); });
     demo.callWave();
@@ -221,6 +224,7 @@
     bg = SS.art.background(battle.level);
     decal = SS.art.canvas(W, H);
     paused = false; resultShown = false; overT = 0; bubbleT = 0;
+    $('banner').classList.add('hidden'); $('banner').dataset.k = '';
     hide();
     $('hud').classList.remove('hidden');
     say('start', true);
@@ -328,6 +332,7 @@
     $('h-hp').style.width = (b.hp / b.s.maxHp) * 100 + '%';
     $('h-hptext').textContent = `БУНКЕР ${Math.ceil(b.hp)} / ${b.s.maxHp}`;
     $('h-wave').textContent = `Волна ${b.wave} / ${b.level.waves}`;
+    $('h-next').textContent = b.plan && !b.over && !b.queue.length ? 'Дальше: ' + b.plan.text : '';
     const more = b.wave < b.level.waves && !b.over;
     $('b-wave').classList.toggle('hidden', !more);
     if (more) $('b-wave').textContent = b.wave ? `▶ Волна через ${Math.ceil(b.waveTimer)}` : `▶ Начать! (${Math.ceil(b.waveTimer)})`;
@@ -482,10 +487,20 @@
         while (battle.events.length) {
           const ev = battle.events.shift();
           say(ev, ['nuke', 'boss', 'win', 'lose'].includes(ev));
+          if (ev === 'newenemy') { save.seen = [...SS.seen]; store(); }
           if (ev === 'boss') SS.audio.play('boss');
           if (ev === 'win' || ev === 'lose') SS.audio.play(null);
         }
         if ((bubbleT -= dt) <= 0) $('bubble').classList.add('hidden');
+        const bn = battle.banner, bel = $('banner');
+        if (bn && bn.t > 0) {
+          if (bel.dataset.k !== bn.title) {
+            bel.dataset.k = bn.title;
+            bel.innerHTML = `<b>${bn.title}</b> · ${bn.sub}<br>${bn.list}${bn.hint ? `<span class="hint">НОВЫЙ ВРАГ: ${bn.hint}</span>` : ''}`;
+          }
+          bel.style.opacity = Math.min(1, bn.t);
+          bel.classList.remove('hidden');
+        } else bel.classList.add('hidden');
         hud();
         if (battle.over && !resultShown && (overT += dt) > 2) result();
       }

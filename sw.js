@@ -1,7 +1,7 @@
 // Офлайн-режим: при первом заходе игра целиком кладётся в кэш.
 // Онлайн берём свежие файлы (обновления доходят сами), без сети отдаём из кэша.
 // При выходе новой версии поменяй VERSION.
-const VERSION = 'marshal-bao-v3';
+const VERSION = 'marshal-bao-v4';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/data.js', 'js/art.js', 'js/audio.js', 'js/game.js', 'js/ui.js',

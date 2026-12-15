@@ -1,7 +1,7 @@
 // Вся графика рисуется кодом: войска, техника, бункер, маршал, взрывы.
 (() => {
   const INK = '#1b1230';
-  const { W, H, BASE } = SS;
+  const { W, H, BASE, ENEMIES } = SS;
   const TAU = Math.PI * 2;
 
   function ell(g, x, y, rx, ry, fill, lw = 2.5, rot = 0) {
@@ -110,6 +110,8 @@
   const UNIFORM = {
     soldier: ['#5b7fb8', '#49679c'], runner: ['#c9a05a', '#a8803f'], shield: ['#4c5168', '#383c50'],
     guard: ['#6b8a3f', '#56702f'],
+    medic: ['#e8eef5', '#b9c3d0'], ghost: ['#2c2f45', '#1d1f30'], kamikaze: ['#9a4a2a', '#74321c'],
+    commander: ['#8a3fb0', '#662a88'], juggernaut: ['#454957', '#2c2e3a'],
   };
 
   // Лицом вправо, начало координат — у ног.
@@ -126,6 +128,10 @@
     g.translate(0, lift);
     box(g, -10, -18, 7, 10, 2.5, dark, 2);
     box(g, -6, -19, 13, 13, 4, coat);
+    if (type === 'medic') { box(g, -2, -16, 7, 2.2, 0, '#d8342f', 0); box(g, 0.4, -18.4, 2.2, 7, 0, '#d8342f', 0); }
+    if (type === 'kamikaze') for (let i = 0; i < 3; i++) box(g, -4 + i * 3.6, -17, 2.8, 9, 1, '#e8342f', 1.2);
+    if (type === 'commander') { line(g, [[-9, -12], [-9, -44]], INK, 3); poly(g, [[-9, -44], [4, -40], [-9, -35]], '#ff3d4f', 1.5); }
+    if (type === 'juggernaut') { box(g, -9, -20, 19, 7, 3, '#8b97ad'); box(g, -8, -9, 17, 5, 2, '#8b97ad'); }
     // голова
     ell(g, 1, -25, 8, 8, '#f2c394');
     ell(g, 5, -24, 1.7, 2.2, INK, 0);
@@ -168,13 +174,13 @@
     }
   }
 
-  function infantry(g, type, x, y, a, frame, aiming, hit, flash) {
+  function infantry(g, type, x, y, a, frame, aiming, hit, flash, k = 1) {
     const left = Math.cos(a) < 0;
     const sp = sprites[type][aiming ? 4 : frame & 3];
-    ell(g, x, y + 8, 11, 4, 'rgba(0,0,0,.25)', 0);
+    ell(g, x, y + 8, 11 * k, 4 * k, 'rgba(0,0,0,.25)', 0);
     g.save();
     g.translate(x, y + 8);
-    if (left) g.scale(-1, 1);
+    g.scale(k * (left ? -1 : 1), k);
     const recoil = flash > 0 ? -2.5 : 0;
     g.drawImage(hit > 0 ? sp.w : sp.c, -31 + recoil, -51, 62, 62);
     if (flash > 0) star(g, 23, -16, 8, '#fff3a8');
@@ -260,14 +266,60 @@
     if (flash > 0) star(g, x + Math.cos(a) * 24, hy + Math.sin(a) * 24, 9, '#fff3a8');
   }
 
+  function drone(g, e, t) {
+    const hy = e.y - 30 + Math.sin(t * 9 + e.off) * 2;
+    ell(g, e.x, e.y + 6, 12, 5, 'rgba(0,0,0,.22)', 0);
+    g.save(); g.translate(e.x, hy);
+    for (const [dx, dy] of [[-12, -9], [12, -9], [-12, 9], [12, 9]]) {
+      line(g, [[0, 0], [dx, dy]], INK, 4);
+      ell(g, dx, dy, 8, 3.5, 'rgba(230,240,255,.8)', 1.5, t * 40 + dx);
+    }
+    ell(g, 0, 0, 8, 7, e.hit > 0 ? '#fff' : '#d8342f');
+    ell(g, 0, 2, 3, 3, '#ffd24a', 1);
+    g.restore();
+  }
+
+  function shieldgen(g, e, t) {
+    ell(g, e.x, e.y + 10, 16, 6, 'rgba(0,0,0,.25)', 0);
+    const hy = e.y - 8 + Math.sin(t * 4 + e.off) * 3;
+    ell(g, e.x, hy, 15, 11, e.hit > 0 ? '#fff' : '#4a5268');
+    ell(g, e.x, hy - 7, 10, 8, '#6fd8ff');
+    ell(g, e.x - 3, hy - 10, 3, 2.5, 'rgba(255,255,255,.7)', 0);
+    for (let i = 0; i < 3; i++) { const a = t * 3 + i * 2.1; ell(g, e.x + Math.cos(a) * 20, hy + Math.sin(a) * 8, 3, 3, '#bff4ff', 1.5); }
+  }
+
   function enemy(g, e, t) {
-    if (e.d.flying) heli(g, e.x, e.y, e.a, t, e.flash);
-    else if (e.d.vehicle) {
+    const d = e.d;
+    if (d.aura) {
+      g.globalAlpha = 0.16;
+      ell(g, e.x, e.y + 6, d.aura, d.aura * 0.7, d.heal ? '#6bff8a' : d.shieldAura ? '#6fd8ff' : '#ff6a5a', 0);
+      g.globalAlpha = 1;
+    }
+    if (e.type === 'drone') drone(g, e, t);
+    else if (d.flying) heli(g, e.x, e.y, e.a, t, e.flash);
+    else if (e.type === 'shieldgen') shieldgen(g, e, t);
+    else if (e.type === 'matryoshka') {
+      ell(g, e.x, e.y + 12, 44, 20, 'rgba(0,0,0,.25)', 0);
+      g.save(); g.translate(e.x, e.y); g.scale(1.7, 1.7);
+      vehicle(g, 'apc', 0, 0, e.a, e.aim, e.firing ? 0 : e.phase, e.flash, '#c23a3a');
+      g.restore();
+      ell(g, e.x, e.y - 14, 14, 14, '#e8b23a'); ell(g, e.x, e.y - 12, 10, 11, '#f6c99a');
+      ell(g, e.x - 3.5, e.y - 13, 1.8, 1.8, INK, 0); ell(g, e.x + 3.5, e.y - 13, 1.8, 1.8, INK, 0); ell(g, e.x, e.y - 8, 3, 1.8, '#c92f2f', 0);
+      if (e.hit > 0) ell(g, e.x, e.y, 36, 26, 'rgba(255,255,255,.4)', 0);
+    } else if (d.vehicle) {
       ell(g, e.x, e.y + 8, e.r * 1.25, e.r * 0.7, 'rgba(0,0,0,.22)', 0);
       vehicle(g, e.type, e.x, e.y, e.a, e.aim, e.firing ? 0 : e.phase, e.flash);
       if (e.hit > 0) ell(g, e.x, e.y, e.r * 0.8, e.r * 0.6, 'rgba(255,255,255,.4)', 0);
-    } else infantry(g, e.type, e.x, e.y, e.a, e.phase | 0, e.firing && e.d.range, e.hit, e.flash);
-    if (e.hp < e.max && (e.d.vehicle || e.d.armor)) {
+    } else {
+      if (d.stealth) g.globalAlpha = e.hit > 0 ? 1 : 0.38;
+      infantry(g, e.type, e.x, e.y, e.a, e.phase | 0, e.firing && d.range, e.hit, e.flash, d.scale || 1);
+      g.globalAlpha = 1;
+    }
+    if (e.shield > 0) {
+      g.strokeStyle = 'rgba(120,220,255,.85)'; g.lineWidth = 3;
+      g.beginPath(); g.ellipse(e.x, e.y - e.r * 0.3, e.r + 6, e.r + 9, 0, 0, TAU); g.stroke();
+    }
+    if (e.hp < e.max && (e.d.vehicle || e.d.armor || e.d.heal)) {
       const w = Math.max(22, e.r * 2), y = e.y - e.r - (e.d.flying ? 52 : e.d.boss ? 42 : 16);
       box(g, e.x - w / 2, y, w, 6, 2, INK, 0);
       box(g, e.x - w / 2 + 1, y + 1, (w - 2) * Math.max(0, e.hp / e.max), 4, 1, e.d.boss ? '#ffd24a' : '#ff5468', 0);
@@ -540,6 +592,36 @@
     ell(g, x - 2, y - 2, 2, 2, '#ffb02e', 0);
   }
 
+  // Предупреждение о следующей волне: красная стрелка у входа каждой дороги и список врагов.
+  function warnings(g, b) {
+    if (!b.plan || b.over || b.queue.length || b.wave >= b.level.waves) return;
+    const urgent = b.waveTimer < 5;
+    const pulse = 0.65 + 0.35 * Math.sin(b.t * (urgent ? 13 : 5));
+    g.lineJoin = 'round';
+    for (const [path, types] of b.plan.summary) {
+      const p = path[0], q = path[1];
+      const x = Math.max(46, Math.min(W - 46, p[0])), y = Math.max(110, Math.min(H - 46, p[1]));
+      const ang = Math.atan2(q[1] - p[1], q[0] - p[0]);
+      g.save();
+      g.globalAlpha = pulse;
+      g.translate(x + Math.cos(ang) * 6 * pulse, y + Math.sin(ang) * 6 * pulse);
+      g.rotate(ang);
+      poly(g, [[24, 0], [-12, -20], [-12, 20]], urgent ? '#ff2a2a' : '#ff6a3d', 4);
+      box(g, -34, -7, 24, 14, 3, urgent ? '#ff2a2a' : '#ff6a3d', 3);
+      g.restore();
+      // Список врагов этой дороги рядом со стрелкой, подальше от края.
+      const list = Object.entries(types).sort((a, c) => ENEMIES[c[0]].threat - ENEMIES[a[0]].threat);
+      const text = list.map(([t, n]) => ENEMIES[t].icon + '×' + n);
+      const px = x < W / 2 ? x + 44 : x - 44 - 128, py = Math.min(y - 18, H - 30 - text.length * 24);
+      g.globalAlpha = 0.92;
+      box(g, px, py, 128, 12 + text.length * 24, 9, 'rgba(30,10,20,.88)', 3);
+      g.globalAlpha = 1;
+      g.font = 'bold 18px "Trebuchet MS"'; g.textAlign = 'left'; g.fillStyle = '#fff';
+      text.forEach((s, i) => g.fillText(s, px + 10, py + 25 + i * 24));
+    }
+    g.textAlign = 'center';
+  }
+
   function render(g, b, bg, decal) {
     paintDecals(decal.getContext('2d'), b.decals);
     const t = b.t;
@@ -577,7 +659,7 @@
     for (const d of b.bodies) if (d.landed) drawBody(d);
     for (const w of b.wrecks) {
       g.globalAlpha = Math.min(1, w.t);
-      vehicle(g, w.type === 'heli' ? 'apc' : w.type, w.x, w.y - w.fall, w.a + (w.fall ? w.fall * 0.3 : 0), w.a + 0.7, 0, 0, '#3a3442');
+      vehicle(g, { heli: 'apc', drone: 'moto', shieldgen: 'moto', matryoshka: 'apc' }[w.type] || w.type, w.x, w.y - w.fall, w.a + (w.fall ? w.fall * 0.3 : 0), w.a + 0.7, 0, 0, '#3a3442');
       g.globalAlpha = 1;
     }
 
@@ -625,6 +707,7 @@
     g.globalAlpha = 1;
     for (const f of b.fx) effect(g, f);
 
+    warnings(g, b);
     g.textAlign = 'center'; g.lineJoin = 'round';
     for (const x of b.texts) {
       g.font = x.big ? 'bold 26px "Trebuchet MS"' : 'bold 17px "Trebuchet MS"';
