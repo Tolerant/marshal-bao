@@ -2,7 +2,12 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#120d18">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <title>Маршал Бао: держать бункер!</title>
 <meta name="claude:search" content="Браузерная игра в жанре tower defense: пухлый вымышленный маршал защищает бункер от пехоты и танков. Игрок ставит и прокачивает турели, вызывает авиаудар и ядерку, открывает улучшения между боями. Мультяшная графика, 8-битная заставка и чиптюн-музыка.">
 <link rel="stylesheet" href="style.css">
@@ -20,6 +25,7 @@
     <div id="buttons">
       <button id="b-speed" class="sq" title="Скорость (F)">×1</button>
       <button id="b-retro" class="sq" title="Пиксели 8 бит (V)">8bit</button>
+      <button id="b-full" class="sq" title="Полный экран">⛶</button>
       <button id="b-mute" class="sq" title="Звук (M)">♪</button>
       <button id="b-pause" class="sq" title="Пауза (Esc)">❚❚</button>
     </div>
@@ -29,9 +35,11 @@
     </div>
     <button id="b-air" class="ability"><div class="fill"></div><span>✈<br>АВИАУДАР<small>1</small></span></button>
     <button id="b-nuke" class="ability"><div class="fill"></div><span>☢<br>ЯДЕРКА<small>2</small></span></button>
+    <button id="b-tanks" class="ability"><div class="fill"></div><span>🚜<br>ТАНКИ<small>3</small></span></button>
     <div id="menu" class="hidden"></div>
   </div>
   <div id="screen" class="screen"></div>
+  <div id="rotate"><div>📱↻<br>Поверни телефон горизонтально</div></div>
 </div>
 <script src="js/data.js"></script>
 <script src="js/art.js"></script>

@@ -285,6 +285,7 @@
     ell(g, 0, 3, 24, 13, '#6b7488', 3);
     box(g, -11, -16, 22, 20, 5, '#8b97ad');
     for (let i = 0; i < lvl; i++) star(g, -9 + i * 9, 10, 4.5, '#ffd24a');
+    if (tr.spec) star(g, 18, 10, 4.5, '#8ff0ff');
     g.translate(0, -16);
     const kick = tr.flash > 0 ? -5 : 0;
     const s = 1 + (lvl - 1) * 0.12;
@@ -585,6 +586,19 @@
     for (const pad of b.pads) if (pad.turret) items.push([pad.y, () => turret(g, pad.turret, t)]);
     for (const a of b.allies) items.push([a.y, () => infantry(g, 'guard', a.x, a.y, a.aim, 0, true, 0, a.flash)]);
     if (b.tank) items.push([b.tank.y, () => vehicle(g, 'ally', b.tank.x, b.tank.y, Math.PI, b.tank.aim, 0, b.tank.flash)]);
+    for (const r of b.rams) {
+      if (r.delay > 0) continue;
+      items.push([r.y, () => {
+        ell(g, r.x, r.y + 11, 34, 15, 'rgba(0,0,0,.25)', 0);
+        g.save(); g.translate(r.x, r.y); g.scale(1.15, 1.15);
+        vehicle(g, 'ally', 0, 0, r.a, r.aim, r.phase, r.flash);
+        g.restore();
+        if (r.hp < r.max) {
+          box(g, r.x - 20, r.y - 34, 40, 6, 2, INK, 0);
+          box(g, r.x - 19, r.y - 33, 38 * Math.max(0, r.hp / r.max), 4, 1, '#8dff7a', 0);
+        }
+      }]);
+    }
     items.push([BASE.y, () => bunker(g, b)]);
     items.sort((a, c) => a[0] - c[0]);
     for (const [, draw] of items) draw();
@@ -612,8 +626,8 @@
     for (const f of b.fx) effect(g, f);
 
     g.textAlign = 'center'; g.lineJoin = 'round';
-    g.font = 'bold 17px "Trebuchet MS"';
     for (const x of b.texts) {
+      g.font = x.big ? 'bold 26px "Trebuchet MS"' : 'bold 17px "Trebuchet MS"';
       g.lineWidth = 4; g.strokeStyle = INK;
       g.strokeText(x.txt, x.x, x.y);
       g.fillStyle = x.color;
@@ -638,7 +652,18 @@
     if (b.pointer.inside && !b.over) {
       const { x, y } = b.pointer;
       const aim = b.aiming;
-      const r = aim === 'nuke' ? 190 : aim === 'air' ? 0 : b.s.radius;
+      const r = aim === 'nuke' ? 190 : aim === 'air' ? 0 : aim === 'tanks' ? 26 : b.s.radius;
+      if (aim === 'tanks') {
+        // Подсвечиваем дорогу, по которой поедут танки.
+        const np = SS.nearestPath(b.level.paths, x, y);
+        if (np.d < 120) {
+          g.save(); g.lineJoin = 'round'; g.lineCap = 'round';
+          line(g, np.path, 'rgba(255,70,70,.3)', 92);
+          g.setLineDash([22, 16]); g.lineDashOffset = b.t * 70;
+          line(g, np.path, 'rgba(255,255,255,.9)', 5);
+          g.restore();
+        }
+      }
       const color = aim ? '#ff3d4f' : '#ffffff';
       g.strokeStyle = color; g.lineWidth = aim ? 4 : 2;
       g.setLineDash([9, 7]);

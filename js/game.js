@@ -10,6 +10,16 @@
     const k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)));
     return Math.hypot(x - a[0] - dx * k, y - a[1] - dy * k);
   }
+  // Точка на дороге со сдвигом поперёк участка: колонна идёт по всей ширине дороги.
+  function lane(path, i, off) {
+    const s = Math.max(1, i), a = path[s - 1], b = path[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [path[i][0] - (b[1] - a[1]) / l * off, path[i][1] + (b[0] - a[0]) / l * off];
+  }
+  SS.nearestPath = (paths, x, y) => {
+    let best = { path: paths[0], d: Infinity };
+    for (const p of paths) { const d = SS.roadDist([p], x, y); if (d < best.d) best = { path: p, d }; }
+    return best;
+  };
   SS.roadDist = (paths, x, y) => Math.min(...paths.flatMap((p) => p.slice(1).map((pt, i) => segDist(x, y, p[i], pt))));
 
   // Площадки под турели: рядом с дорогой, но не на ней и не под интерфейсом.
@@ -20,7 +30,7 @@
         const d = SS.roadDist(paths, x, y);
         if (d < 62 || d > 92) continue;
         if (Math.hypot(x - BASE.x, y - BASE.y) < 140) continue;
-        if ((x < 330 && y > 540) || (x > 990 && y > 590)) continue;
+        if ((x < 330 && y > 540) || (x > 890 && y > 590)) continue;
         // Чем больше дороги в радиусе, тем ценнее место.
         let cover = 0;
         for (const p of paths) for (let i = 1; i < p.length; i++) {
@@ -60,6 +70,8 @@
       this.pointer = { x: 600, y: 360, inside: false };
       this.cd = 0.5;
       this.airCd = 8;
+      this.tankCd = 10;
+      this.rams = [];
       this.nuke = 0.55;
       this.nukeBusy = false;
       this.shake = 0;
@@ -125,7 +137,7 @@
       const off = d.vehicle ? rand(-12, 12) : rand(-24, 24);
       const e = {
         type, d, hp, max: hp, path, wp: at ? at.wp : 1, off, r: d.r,
-        x: at ? at.x : path[0][0] + rand(-10, 10), y: at ? at.y : path[0][1] + off,
+        x: at ? at.x : lane(path, 0, off)[0] + rand(-10, 10), y: at ? at.y : lane(path, 0, off)[1],
         speed: d.speed * rand(0.9, 1.1), atk: rand(0, 0.6), hit: 0, flash: 0,
         phase: rand(0, 6), a: 0, aim: 0, firing: false, travel: at ? at.travel : 0, dead: false,
       };
@@ -134,10 +146,15 @@
     }
 
     // ---------- урон и смерть ----------
-    damage(e, amount, from) {
+    damage(e, amount, from, pierce) {
       if (e.dead) return;
-      e.hp -= Math.max(amount * 0.2, amount - (e.d.armor || 0));
+      const dealt = pierce ? amount : Math.max(amount * 0.2, amount - (e.d.armor || 0));
+      e.hp -= dealt;
       e.hit = 0.09;
+      // Числа урона только у заметных ударов, чтобы пулемёт не засыпал экран.
+      if (dealt >= 8 && dealt < 9999 && this.texts.length < 45) {
+        this.texts.push({ x: e.x + rand(-8, 8), y: e.y - e.r - 10, txt: Math.round(dealt), t: 0.7, color: dealt >= 60 ? '#ffd24a' : '#fff', big: dealt >= 60 });
+      }
       if (e.hp <= 0) this.kill(e, from);
     }
 
@@ -193,10 +210,10 @@
       sfx(r > 70 ? 'bigboom' : 'boom');
     }
 
-    blast(x, y, r, dmg) {
+    blast(x, y, r, dmg, pierce) {
       const from = { x, y, force: true };
       for (const e of this.enemies) {
-        if (!e.dead && Math.hypot(e.x - x, e.y - y) <= r + e.r * 0.7) this.damage(e, dmg, from);
+        if (!e.dead && Math.hypot(e.x - x, e.y - y) <= r + e.r * 0.7) this.damage(e, dmg, from, pierce);
       }
       this.explode(x, y, r);
     }
@@ -241,7 +258,7 @@
       const d = TURRETS[type];
       if (pad.turret || this.cash < d.cost) return false;
       this.cash -= d.cost;
-      pad.turret = { type, lvl: 1, x: pad.x, y: pad.y, a: Math.PI, cd: 0.2, flash: 0, born: this.t, spent: d.cost };
+      pad.turret = { type, lvl: 1, x: pad.x, y: pad.y, a: Math.PI, cd: 0.2, flash: 0, born: this.t, spent: d.cost, spec: null };
       for (let i = 0; i < 10; i++) this.smoke(pad.x + rand(-20, 20), pad.y + rand(-4, 14), rand(5, 10), 0.6, '#d9c9a8');
       this.emit('build');
       sfx('build');
@@ -259,6 +276,16 @@
       sfx('build');
       return true;
     }
+    specialize(pad, id) {
+      const tr = pad.turret;
+      if (!tr || tr.lvl < 3 || tr.spec || !SS.SPECS[tr.type].some((s) => s.id === id)) return false;
+      const cost = SS.specCost(tr.type);
+      if (this.cash < cost) return false;
+      this.cash -= cost; tr.spent += cost; tr.spec = id; tr.born = this.t;
+      for (let i = 0; i < 12; i++) this.parts.push({ kind: 'spark', x: pad.x + rand(-16, 16), y: pad.y - 20, vx: rand(-90, 90), vy: rand(-200, -60), t: rand(0.3, 0.7), size: rand(2, 4), color: '#8ff0ff', rot: 0 });
+      sfx('buy');
+      return true;
+    }
     sell(pad) {
       if (!pad.turret) return;
       this.cash += Math.round(pad.turret.spent * 0.6);
@@ -267,11 +294,98 @@
       sfx('buy');
     }
 
+    // ---------- встречные танки ----------
+    // Танки выезжают из бункера и идут по выбранной дороге НАВСТРЕЧУ врагам: давят пехоту и бьют из пушки.
+    sendTanks(path) {
+      if (this.tankCd > 0 || this.over || !path) return false;
+      this.tankCd = this.s.tankCd;
+      const route = path.slice().reverse();
+      const a = route[0], b = route[1], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+      for (let i = 0; i < this.s.tankN; i++) {
+        const off = ((i % 3) - 1) * 18;
+        this.rams.push({
+          route, wp: 1, off, x: a[0] + dx / l * 85 - dy / l * off, y: a[1] + dy / l * 85 + dx / l * off,
+          a: Math.atan2(dy, dx), aim: Math.atan2(dy, dx), delay: i * 0.8, hp: 170, max: 170, cd: 0.5, crush: 0, flash: 0, phase: 0, r: 24,
+        });
+      }
+      this.emit('tanks');
+      this.react('laugh', 1.5);
+      sfx('engine');
+      return true;
+    }
+
+    updateRams(dt) {
+      // Вражеская техника с пушкой стреляет по танкам, пока едет.
+      const live = this.rams.filter((r) => r.delay <= 0 && !r.gone);
+      if (live.length) {
+        for (const e of this.enemies) {
+          if (e.dead || !e.d.vehicle || !e.d.range || e.firing) continue;
+          e.ramCd = (e.ramCd || 0) - dt;
+          if (e.ramCd > 0) continue;
+          const r = live.find((q) => Math.hypot(q.x - e.x, q.y - e.y) < e.d.range);
+          if (!r) continue;
+          e.ramCd = e.d.rate; e.flash = 0.1;
+          e.aim = Math.atan2(r.y - e.y, r.x - e.x);
+          r.hp -= e.d.dmg * 3;
+          this.fx.push({ kind: 'tracer', x: e.x, y: e.y - (e.d.flying ? 34 : 6), x2: r.x, y2: r.y, t: 0, dur: 0.07 });
+        }
+      }
+      for (const r of this.rams) {
+        if (r.delay > 0) {
+          r.delay -= dt;
+          if (r.delay <= 0) this.smoke(r.x, r.y, 14, 0.8, '#cfc8dc');
+          continue;
+        }
+        r.flash -= dt; r.cd -= dt; r.crush -= dt; r.phase += dt * 6;
+        let [tx, ty] = lane(r.route, r.wp, r.off);
+        if (Math.hypot(tx - r.x, ty - r.y) < 26) {
+          if (r.wp >= r.route.length - 1) { r.gone = true; continue; }
+          r.wp++;
+          [tx, ty] = lane(r.route, r.wp, r.off);
+        }
+        const a = Math.atan2(ty - r.y, tx - r.x);
+        let turn = a - r.a;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        r.a += turn * Math.min(1, dt * 8);
+        r.x += Math.cos(r.a) * 78 * dt;
+        r.y += Math.sin(r.a) * 78 * dt;
+        if (Math.random() < dt * 12) this.smoke(r.x - Math.cos(r.a) * 26, r.y - Math.sin(r.a) * 26, 6, 0.5, 'rgba(120,100,80,.7)');
+        // Таран: гусеницы давят всех, кто под ними.
+        if (r.crush <= 0) {
+          r.crush = 0.22;
+          for (const e of this.enemies) {
+            if (e.dead || e.d.flying || Math.hypot(e.x - r.x, e.y - r.y) > r.r + e.r * 0.6) continue;
+            this.damage(e, e.d.boss ? 25 : 45, { x: r.x, y: r.y });
+            r.hp -= e.d.boss ? 12 : e.d.vehicle ? 5 : 1;
+          }
+        }
+        let best = null, bd = 260;
+        for (const e of this.enemies) {
+          if (e.dead) continue;
+          const d = Math.hypot(e.x - r.x, e.y - r.y);
+          if (d < bd) { bd = d; best = e; }
+        }
+        r.aim = best ? Math.atan2(best.y - r.y, best.x - r.x) : r.a;
+        if (best && r.cd <= 0 && bd > 40) {
+          r.cd = 1.2; r.flash = 0.12;
+          this.shots.push({ kind: 'shell', sx: r.x, sy: r.y - 12, x: best.x, y: best.y, t: 0, dur: 0.28, dmg: 60 * this.s.turretDmg, blast: 46 });
+          sfx('cannon');
+        }
+        if (r.hp <= 0) {
+          r.gone = true;
+          this.explode(r.x, r.y, 50);
+          this.wrecks.push({ x: r.x, y: r.y, type: 'tank', a: r.a, t: 4, smoke: 0, fall: 0 });
+          this.debris(r.x, r.y, 8);
+        }
+      }
+      this.rams = this.rams.filter((r) => !r.gone);
+    }
+
     // Ближе всех к бункеру из тех, кто в радиусе.
-    target(x, y, range) {
+    target(x, y, range, air = true) {
       let best = null, bd = Infinity;
       for (const e of this.enemies) {
-        if (e.dead || e.x < 0 || e.x > W || e.y < 0 || e.y > H) continue;
+        if (e.dead || (!air && e.d.flying) || e.x < 0 || e.x > W || e.y < 0 || e.y > H) continue;
         if (Math.hypot(e.x - x, e.y - y) > range) continue;
         const d = Math.hypot(e.x - BASE.x, e.y - BASE.y);
         if (d < bd) { bd = d; best = e; }
@@ -279,10 +393,10 @@
       return best;
     }
 
-    tracer(x, y, e, dmg) {
+    tracer(x, y, e, dmg, pierce) {
       this.fx.push({ kind: 'tracer', x, y, x2: e.x + rand(-4, 4), y2: e.y - (e.d.flying ? 34 : 6), t: 0, dur: 0.07 });
       if (this.parts.length < 600) this.parts.push({ kind: 'casing', x, y, vx: rand(-60, 60), vy: rand(-130, -60), t: 0.45, size: 2.5, color: '#e8b43a', rot: rand(0, 6) });
-      this.damage(e, dmg, { x, y });
+      this.damage(e, dmg, { x, y }, pierce);
     }
 
     fire(tr, e, st) {
@@ -290,15 +404,15 @@
       tr.flash = 0.09;
       const mx = tr.x + Math.cos(tr.a) * 30, my = tr.y - 16 + Math.sin(tr.a) * 30;
       if (tr.type === 'mg') {
-        this.tracer(mx, my, e, st.dmg);
+        this.tracer(mx, my, e, st.dmg, st.pierce);
         sfx('gun');
       } else if (tr.type === 'rocket') {
-        this.shots.push({ kind: 'rocket', x: mx, y: my, target: e, tx: e.x, ty: e.y, a: tr.a, speed: 440, dmg: st.dmg, blast: TURRETS.rocket.blast, puff: 0 });
+        this.shots.push({ kind: 'rocket', x: mx, y: my, target: e, tx: e.x, ty: e.y, a: tr.a, speed: 440, dmg: st.dmg, blast: st.blast, cluster: st.cluster, puff: 0 });
         sfx('rocket');
       } else if (tr.type === 'cannon') {
         // Упреждение: снаряд летит по дуге туда, где враг окажется.
         const lead = e.firing ? 0 : e.speed * 0.8;
-        this.shots.push({ kind: 'shell', sx: mx, sy: my, x: e.x + Math.cos(e.a) * lead, y: e.y + Math.sin(e.a) * lead, t: 0, dur: 0.8, dmg: st.dmg, blast: TURRETS.cannon.blast });
+        this.shots.push({ kind: 'shell', sx: mx, sy: my, x: e.x + Math.cos(e.a) * lead, y: e.y + Math.sin(e.a) * lead, t: 0, dur: 0.8, dmg: st.dmg, blast: st.blast, pierce: st.pierce });
         this.smoke(mx, my, 12, 0.6, '#cfc8dc');
         this.shake = Math.max(this.shake, 0.1);
         sfx('cannon');
@@ -307,7 +421,7 @@
           if (o.dead || o.d.flying || Math.hypot(o.x - tr.x, o.y - tr.y) > st.range) continue;
           let da = Math.atan2(o.y - tr.y, o.x - tr.x) - tr.a;
           da = Math.atan2(Math.sin(da), Math.cos(da));
-          if (Math.abs(da) < 0.4) this.damage(o, st.dmg + (o.d.armor || 0), tr);
+          if (Math.abs(da) < 0.4) { this.damage(o, st.dmg, tr, true); if (st.burn) o.burn = { t: 4, dps: st.burn }; }
         }
         for (let i = 0; i < 6 && this.parts.length < 700; i++) {
           const a = tr.a + rand(-0.3, 0.3), v = rand(st.range * 1.8, st.range * 3);
@@ -317,12 +431,13 @@
       } else {
         let from = { x: tr.x, y: tr.y - 44 }, cur = e;
         const seen = new Set();
-        for (let i = 0; i < TURRETS.tesla.chain + tr.lvl - 1 && cur; i++) {
+        for (let i = 0; i < st.chain && cur; i++) {
           seen.add(cur);
           const cy = cur.y - (cur.d.flying ? 34 : 4);
           this.fx.push({ kind: 'zap', x: from.x, y: from.y, x2: cur.x, y2: cy, t: 0, dur: 0.18 });
           const src = cur;
           this.damage(cur, st.dmg, from);
+          if (st.stun) cur.stun = st.stun;
           from = { x: src.x, y: cy };
           cur = this.enemies.find((o) => !o.dead && !seen.has(o) && Math.hypot(o.x - src.x, o.y - src.y) < 95);
         }
@@ -336,6 +451,14 @@
         if (e.dead) continue;
         e.hit -= dt;
         e.flash -= dt;
+        if (e.stun > 0) e.stun -= dt;
+        if (e.burn) {
+          e.burn.t -= dt;
+          e.hp -= e.burn.dps * dt;
+          if (Math.random() < dt * 9 && this.parts.length < 700) this.parts.push({ kind: 'fire', x: e.x + rand(-5, 5), y: e.y - 6, vx: 0, vy: -50, t: 0.3, size: rand(3, 6), color: '#ff8a1f' });
+          if (e.burn.t <= 0) e.burn = null;
+          if (e.hp <= 0) { this.kill(e, null); continue; }
+        }
         const db = Math.hypot(e.x - BASE.x, e.y - BASE.y);
         const range = e.d.range || BASE.r + e.r;
         e.firing = db <= Math.max(range, BASE.r + e.r) + 3;
@@ -358,8 +481,7 @@
         } else {
           let tx = BASE.x, ty = BASE.y;
           if (!e.d.flying && e.wp < e.path.length - 1) {
-            tx = e.path[e.wp][0] + e.off * 0.6;
-            ty = e.path[e.wp][1] + e.off;
+            [tx, ty] = lane(e.path, e.wp, e.off);
             if (Math.hypot(tx - e.x, ty - e.y) < 28) e.wp++;
           }
           const a = Math.atan2(ty - e.y, tx - e.x);
@@ -367,8 +489,9 @@
           turn = Math.atan2(Math.sin(turn), Math.cos(turn));
           e.a += turn * Math.min(1, dt * 9);
           e.aim = e.a;
-          e.x += Math.cos(a) * e.speed * dt;
-          e.y += Math.sin(a) * e.speed * dt;
+          const sp = e.speed * (e.stun > 0 ? (e.d.boss ? 0.5 : 0.08) : 1);
+          e.x += Math.cos(a) * sp * dt;
+          e.y += Math.sin(a) * sp * dt;
           e.phase += dt * e.speed * 0.22;
           e.travel += e.speed * dt;
           if (e.d.vehicle && !e.d.flying && Math.random() < dt * 7) this.smoke(e.x - Math.cos(a) * e.r, e.y - Math.sin(a) * e.r, 5, 0.5, 'rgba(120,100,80,.7)');
@@ -411,6 +534,10 @@
           if (Math.hypot(p.tx - p.x, p.ty - p.y) <= step + 6) {
             p.done = true;
             this.blast(p.tx, p.ty + (p.target.d.flying ? 34 : 0), p.blast, p.dmg);
+            for (let i = 0; i < (p.cluster || 0); i++) {
+              const ang = i * 6.283 / p.cluster + 0.4;
+              this.blast(p.tx + Math.cos(ang) * 46, p.ty + Math.sin(ang) * 36, 30, p.dmg * 0.4);
+            }
           } else {
             p.x += Math.cos(p.a) * step; p.y += Math.sin(p.a) * step;
             if ((p.puff += dt) > 0.025) { p.puff = 0; this.smoke(p.x, p.y, 4, 0.35, '#e6e0f0'); }
@@ -422,7 +549,7 @@
         if (p.t >= p.dur) {
           p.done = true;
           if (p.kind === 'enemyshell') { this.explode(p.x, p.y, 34); this.hurt(p.dmg); }
-          else this.blast(p.x, p.y, p.blast, p.dmg);
+          else this.blast(p.x, p.y, p.blast, p.dmg, p.pierce);
         }
       }
       this.shots = this.shots.filter((p) => !p.done);
@@ -512,6 +639,8 @@
 
       this.cd -= dt;
       this.airCd -= dt;
+      this.tankCd -= dt;
+      this.updateRams(dt);
       if (this.cd <= 0 && this.pointer.inside) {
         const { x, y } = this.pointer;
         // Миномёт не тратит заряд впустую.
@@ -528,9 +657,9 @@
         tr.cd -= dt;
         tr.flash -= dt;
         if (tr.cd > 0) continue;
-        const st = SS.turretStats(tr.type, tr.lvl, this.s);
-        const e = this.target(tr.x, tr.y, st.range);
-        if (e && !(tr.type === 'flame' && e.d.flying)) { tr.cd = st.cd; this.fire(tr, e, st); }
+        const st = SS.turretStats(tr.type, tr.lvl, this.s, tr.spec);
+        const e = this.target(tr.x, tr.y, st.range, TURRETS[tr.type].air);
+        if (e) { tr.cd = st.cd; this.fire(tr, e, st); }
       }
 
       for (const a of this.allies) {

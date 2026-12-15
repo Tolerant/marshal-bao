@@ -1,6 +1,7 @@
 // Экраны, HUD, стройка, реплики маршала и главный цикл.
 (() => {
   const $ = (id) => document.getElementById(id);
+  const coarse = matchMedia('(pointer: coarse)').matches;
   const { W, H, TURRETS } = SS;
   const stage = $('stage'), cv = $('game'), g = cv.getContext('2d');
   const face = $('face').getContext('2d');
@@ -26,6 +27,7 @@
     ready: ['Красная кнопочка готова…', 'Чешется палец, ох чешется.'],
     nuke:  ['ХА-ХА-ХА! КНОПОЧКА!', 'Всем надеть тёмные очки!'],
     air:   ['Соколы мои, полетели!', 'Бомбите аккуратно: там клумба.'],
+    tanks: ['Танки, вперёд! Давить мелочь!', 'Встречный бой! Я всегда мечтал.'],
     win:   ['Я гений. Запишите это в учебники.', 'Ещё один орден мне!'],
     lose:  ['Это… тактическое отступление!'],
   };
@@ -38,8 +40,10 @@
     bubbleT = 2.8;
   }
 
+  let scaleK = 1;
   function fit() {
     const k = Math.min(innerWidth / W, innerHeight / H);
+    scaleK = k;
     stage.style.transform = `translate(-50%, -50%) scale(${k})`;
   }
   addEventListener('resize', fit);
@@ -68,6 +72,15 @@
     demoDecal = SS.art.canvas(W, H);
   }
 
+  // Офлайн: сервис-воркер кладёт игру в кэш, дальше она работает без сети.
+  let offlineReady = false;
+  try {
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+      navigator.serviceWorker.ready.then(() => { offlineReady = true; const el = $('offline'); if (el) el.textContent = '✔ Работает без интернета'; }).catch(() => {});
+    }
+  } catch {}
+
   let onSplash = false;
   function splash() {
     onSplash = true;
@@ -93,7 +106,7 @@
       <button class="btn" id="m-play">В БОЙ</button>
       <button class="btn alt" id="m-tree">Награды и улучшения</button>
       <button class="btn alt small" id="m-reset">Сбросить прогресс</button>
-      <div class="help">Клик по площадке — построить или улучшить турель.<br>Миномёт сам бьёт туда, где курсор.<br>1 — авиаудар, 2 — ядерка, F — скорость, Esc — пауза.</div></div>
+      <div class="help">Клик по площадке — построить или улучшить турель.<br>Миномёт сам бьёт туда, где курсор.<br>1 — авиаудар, 2 — ядерка, 3 — танки, F — скорость, Esc — пауза.<br>На телефоне: касайся площадок и кнопок способностей.</div><div class="help" id="offline">${offlineReady ? '✔ Работает без интернета' : ''}</div></div>
       <canvas id="hero" width="620" height="620"></canvas>`);
     heroCtx = $('hero').getContext('2d');
     on('m-play', map);
@@ -127,6 +140,12 @@
     });
   }
 
+  const deltaHtml = (s, maxed) => {
+    if (maxed || !s.stat) return '';
+    const pv = SS.skillPreview(s, save.skills);
+    return `<div class="delta">${pv.label}: <b>${pv.from}</b> → <b>${pv.to}</b></div>`;
+  };
+
   function statRows() {
     const s = SS.computeStats(save.skills);
     const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
@@ -134,7 +153,7 @@
     return '<h4>БУНКЕР</h4>' + row('Прочность', s.maxHp) + row('Ремонт', s.regen + '/с') + row('Гвардейцы', s.guards) + row('Танк', s.tank ? 'есть' : 'нет') +
       '<h4>МИНОМЁТ</h4>' + row('Урон', s.damage) + row('Перезарядка', s.cooldown.toFixed(2) + ' с') + row('Радиус', s.radius) +
       '<h4>АРМИЯ</h4>' + row('Деньги на старте', '+' + s.cash) + row('Трофеи', pct(s.bounty)) + row('Урон турелей', pct(s.turretDmg)) +
-      row('Дальность турелей', pct(s.turretRange)) + row('Авиаудар', pct(s.airPower)) + row('Заряд ядерки', pct(s.nukeRate));
+      row('Дальность турелей', pct(s.turretRange)) + row('Авиаудар', pct(s.airPower)) + row('Заряд ядерки', pct(s.nukeRate)) + row('Встречные танки', s.tankN);
   }
 
   function tree() {
@@ -169,12 +188,13 @@
     on('m-back', menu);
 
     const tip = $('tip');
+    let tipFor = null;
     screen.querySelectorAll('.node:not(.mystery)').forEach((el) => {
       const s = byId[el.dataset.id];
       el.onmouseenter = () => {
         const n = lv(s.id), maxed = n >= s.max, cost = SS.skillCost(s, n);
         const [x, y] = pos(s);
-        tip.innerHTML = `<h5>${s.name}</h5><p>${s.desc}</p><div class="cost" style="color:${maxed ? '#9cf07a' : save.medals >= cost ? '#ffd24a' : '#ff5468'}">${maxed ? 'МАКСИМУМ' : '🎖 ' + cost}</div>`;
+        tip.innerHTML = `<h5>${s.name}</h5><p>${s.desc}</p>${deltaHtml(s, maxed)}<div class="cost" style="color:${maxed ? '#9cf07a' : save.medals >= cost ? '#ffd24a' : '#ff5468'}">${maxed ? 'МАКСИМУМ' : '🎖 ' + cost}</div>`;
         tip.style.left = Math.min(x + 46, 680) + 'px';
         tip.style.top = Math.min(y - 20, 420) + 'px';
         tip.classList.remove('hidden');
@@ -182,6 +202,7 @@
       el.onmouseleave = () => tip.classList.add('hidden');
       el.onclick = () => {
         SS.audio.init();
+        if (coarse && tipFor !== s.id) { tipFor = s.id; el.onmouseenter(); return; }
         const n = lv(s.id), cost = SS.skillCost(s, n);
         if (n >= s.max || save.medals < cost) return;
         save.medals -= cost;
@@ -214,34 +235,86 @@
     if (battle) battle.preview = null;
   }
 
+  const f1 = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  const arrow = (o, n) => (Math.abs(o - n) < 0.05 ? f1(n) : `${f1(o)} → <b>${f1(n)}</b>`);
+  // Сила турели в цифрах; если задано vs, показывает «было → стало».
+  function statsHtml(type, lvl, spec, vs) {
+    const st = SS.turretStats(type, lvl, battle.s, spec);
+    const o = vs ? SS.turretStats(vs.type, vs.lvl, battle.s, vs.spec) : st;
+    const parts = [`урон ${arrow(o.dmg, st.dmg)}`, `${arrow(o.dps, st.dps)} урона/с`, `дальность ${arrow(Math.round(o.range), Math.round(st.range))}`];
+    if (st.blast) parts.push(`взрыв ${arrow(Math.round(o.blast), Math.round(st.blast))}`);
+    if (st.chain) parts.push(`цепь ${arrow(o.chain, st.chain)}`);
+    if (st.burn) parts.push(`ожог ${st.burn}/с`);
+    if (st.stun) parts.push(`оглушение ${f1(st.stun)} с`);
+    if (st.cluster) parts.push(`+${st.cluster} малых взрыва`);
+    if (st.pierce) parts.push('пробивает броню');
+    return parts.join(' · ');
+  }
+
+  let armed = null;
   function drawMenu() {
-    const pad = padOpen, tr = pad.turret;
+    const pad = padOpen, tr = pad.turret, cash = battle.cash;
+    const specs = tr && tr.lvl >= 3 && !tr.spec ? SS.SPECS[tr.type] : null;
+    const upCost = tr && tr.lvl < 3 ? SS.upgradeCost(tr.type, tr.lvl) : 0;
     // Перерисовываем только когда меняется доступность, иначе клики теряются.
-    const key = tr ? `${tr.type}${tr.lvl}${tr.lvl < 3 && battle.cash >= SS.upgradeCost(tr.type, tr.lvl)}`
-      : Object.values(TURRETS).map((d) => +(battle.cash >= d.cost)).join('');
+    const key = tr ? `${tr.type}${tr.lvl}${tr.spec}${cash >= upCost}${specs && cash >= SS.specCost(tr.type)}`
+      : Object.values(TURRETS).map((d) => +(cash >= d.cost)).join('');
     if (key === menuKey) return;
-    menuKey = key;
-    const btn = (id, icon, name, price, off) => `<button data-id="${id}" ${off ? 'disabled' : ''}><i>${icon}</i>${name}<br>${price}</button>`;
-    menuEl.innerHTML = tr
-      ? (tr.lvl < 3 ? btn('up', '⬆', 'Улучшить', '$' + SS.upgradeCost(tr.type, tr.lvl), battle.cash < SS.upgradeCost(tr.type, tr.lvl)) : btn('up', '★', 'Максимум', '', true)) +
-        btn('sell', '💵', 'Продать', '+$' + Math.round(tr.spent * 0.6))
-      : Object.entries(TURRETS).map(([id, d]) => btn(id, d.icon, d.name, '$' + d.cost, battle.cash < d.cost)).join('');
+    menuKey = key; armed = null;
+    const btn = (id, icon, name, price, off) => `<button data-id="${id}" class="${off ? 'off' : ''}"><i>${icon}</i>${name}<br>${price}</button>`;
+    let buttons;
+    if (!tr) buttons = Object.entries(TURRETS).map(([id, d]) => btn(id, d.icon, d.name, '$' + d.cost, cash < d.cost)).join('');
+    else {
+      buttons = specs
+        ? specs.map((sp) => btn('spec:' + sp.id, sp.icon, sp.name, '$' + SS.specCost(tr.type), cash < SS.specCost(tr.type))).join('')
+        : tr.lvl < 3 ? btn('up', '⬆', 'Улучшить', '$' + upCost, cash < upCost) : btn('up', '★', 'Максимум', '', true);
+      buttons += btn('sell', '💵', 'Продать', '+$' + Math.round(tr.spent * 0.6));
+    }
+    menuEl.innerHTML = `<div class="row">${buttons}</div><div class="info" id="m-info"></div>`;
     menuEl.classList.remove('hidden');
-    const w = tr ? 200 : 470;
+    const w = tr ? 320 : 500;
     menuEl.style.left = Math.max(8, Math.min(W - w - 8, pad.x - w / 2)) + 'px';
-    menuEl.style.top = (pad.y > 200 ? pad.y - 132 : pad.y + 40) + 'px';
-    const showRange = (type, lvl) => { battle.preview = { x: pad.x, y: pad.y, r: SS.turretStats(type, lvl, battle.s).range }; };
-    if (tr) showRange(tr.type, tr.lvl);
+    menuEl.style.top = (pad.y > 270 ? pad.y - 225 : pad.y + 40) + 'px';
+
+    const info = $('m-info');
+    const showRange = (type, lvl, spec) => { battle.preview = { x: pad.x, y: pad.y, r: SS.turretStats(type, lvl, battle.s, spec).range }; };
+    const specOf = (id) => SS.SPECS[tr.type].find((sp) => sp.id === id);
+    const infoFor = (id) => {
+      if (id && TURRETS[id]) return `<b>${TURRETS[id].name}</b> — ${TURRETS[id].note}<br>${statsHtml(id, 1, null)}`;
+      if (id === 'up') return `<b>Ур. ${tr.lvl} → ${tr.lvl + 1}</b><br>${statsHtml(tr.type, tr.lvl + 1, tr.spec, tr)}`;
+      if (id && id.startsWith('spec:')) {
+        const sp = specOf(id.slice(5));
+        return `<b>${sp.name}</b> — ${sp.desc}<br>${statsHtml(tr.type, tr.lvl, sp.id, { type: tr.type, lvl: tr.lvl, spec: null })}<br><i>Вторая ветка после выбора закроется.</i>`;
+      }
+      if (id === 'sell') return 'Продажа возвращает 60% вложенных денег.';
+      if (!tr) return coarse ? 'Коснись турели: покажу силу. Второе касание строит.' : 'Наведи на турель: покажу её силу в цифрах.';
+      const sp = tr.spec && specOf(tr.spec);
+      return `<b>${TURRETS[tr.type].name}, ур. ${tr.lvl}${sp ? ' · ' + sp.name : ''}</b> — ${TURRETS[tr.type].note}<br>${statsHtml(tr.type, tr.lvl, tr.spec)}${specs ? '<br><i>Выбери специализацию: у каждой своя сила.</i>' : ''}`;
+    };
+    const reset = () => { if (padOpen !== pad) return; info.innerHTML = infoFor(null); if (tr) showRange(tr.type, tr.lvl, tr.spec); else battle.preview = null; };
+    reset();
     menuEl.querySelectorAll('button').forEach((el) => {
       const id = el.dataset.id;
-      el.onmouseenter = () => {
-        if (TURRETS[id]) showRange(id, 1);
-        else if (id === 'up' && tr.lvl < 3) showRange(tr.type, tr.lvl + 1);
+      const preview = () => {
+        if (padOpen !== pad) return;
+        info.innerHTML = infoFor(id);
+        if (TURRETS[id]) showRange(id, 1, null);
+        else if (id === 'up' && tr.lvl < 3) showRange(tr.type, tr.lvl + 1, tr.spec);
+        else if (id.startsWith('spec:')) showRange(tr.type, tr.lvl, id.slice(5));
       };
+      el.onmouseenter = preview;
+      el.onmouseleave = reset;
       el.onclick = () => {
         SS.audio.init();
+        if ((coarse && armed !== id) || el.classList.contains('off')) {
+          armed = id;
+          menuEl.querySelectorAll('button').forEach((o) => o.classList.toggle('armed', o === el));
+          preview();
+          return;
+        }
         if (id === 'up') battle.upgrade(pad);
         else if (id === 'sell') battle.sell(pad);
+        else if (id.startsWith('spec:')) battle.specialize(pad, id.slice(5));
         else if (battle.build(pad, id)) say('build');
         closeMenu();
       };
@@ -267,12 +340,16 @@
     if (ready && !nuke.classList.contains('ready')) say('ready');
     nuke.classList.toggle('ready', ready);
     nuke.classList.toggle('aim', b.aiming === 'nuke');
+    const tk = $('b-tanks');
+    tk.firstElementChild.style.height = (1 - Math.max(0, b.tankCd) / b.s.tankCd) * 100 + '%';
+    tk.classList.toggle('ready', b.tankCd <= 0);
+    tk.classList.toggle('aim', b.aiming === 'tanks');
     if (padOpen) drawMenu();
   }
 
   function aim(kind) {
     if (!battle || paused || battle.over) return;
-    const ready = kind === 'air' ? battle.airCd <= 0 : battle.nuke >= 1;
+    const ready = kind === 'air' ? battle.airCd <= 0 : kind === 'tanks' ? battle.tankCd <= 0 : battle.nuke >= 1;
     closeMenu();
     battle.aiming = ready && battle.aiming !== kind ? kind : null;
   }
@@ -326,7 +403,7 @@
     return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H, inside: true };
   }
   cv.addEventListener('pointermove', (e) => { if (battle) battle.pointer = point(e); });
-  cv.addEventListener('pointerleave', () => { if (battle) battle.pointer.inside = false; });
+  cv.addEventListener('pointerleave', (e) => { if (battle && e.pointerType !== 'touch') battle.pointer.inside = false; });
   cv.addEventListener('pointerdown', (e) => {
     SS.audio.init();
     if (!battle || paused || battle.over) return;
@@ -334,12 +411,18 @@
     battle.pointer = p;
     if (e.button === 2) { battle.aiming = null; closeMenu(); return; }
     if (battle.aiming) {
+      if (battle.aiming === 'tanks') {
+        // Танки едут по ближайшей к касанию дороге; мимо дороги режим не сбрасывается.
+        const np = SS.nearestPath(battle.level.paths, p.x, p.y);
+        if (np.d < 120 && battle.sendTanks(np.path)) battle.aiming = null;
+        return;
+      }
       if (battle.aiming === 'air') battle.airstrike(p.x, p.y);
       else battle.launchNuke(p.x, p.y);
       battle.aiming = null;
       return;
     }
-    const pad = battle.pads.find((q) => Math.hypot(q.x - p.x, q.y - 8 - p.y) < 34);
+    const pad = battle.pads.find((q) => Math.hypot(q.x - p.x, q.y - 8 - p.y) < Math.min(56, Math.max(34, 28 / scaleK)));
     closeMenu();
     if (pad) { padOpen = pad; drawMenu(); }
   });
@@ -350,12 +433,17 @@
   on('b-pause', () => pause(!paused));
   on('b-speed', toggleSpeed);
   on('b-mute', toggleMute);
+  const canFull = !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
+  $('b-full').classList.toggle('hidden', !canFull);
+  on('b-full', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch {} });
   on('b-air', () => aim('air'));
   on('b-nuke', () => aim('nuke'));
+  on('b-tanks', () => aim('tanks'));
   on('b-wave', () => { if (battle && !paused) battle.callWave(); });
   addEventListener('keydown', (e) => {
     if (e.code === 'Digit1') aim('air');
     if (e.code === 'Digit2') aim('nuke');
+    if (e.code === 'Digit3') aim('tanks');
     if (e.code === 'Space') { e.preventDefault(); if (battle && !paused) battle.callWave(); }
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (battle && (battle.aiming || padOpen)) { battle.aiming = null; closeMenu(); } else pause(!paused);

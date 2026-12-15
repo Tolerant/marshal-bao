@@ -189,6 +189,7 @@
     siren:   [1,    () => [0, 0.55, 1.1, 1.65].forEach((d) => { t('p50', 420, 880, 0.3, 0.1, later(d)); t('p50', 880, 420, 0.25, 0.1, later(d + 0.3)); })],
     plane:   [1,    () => { t('p50', 130, 60, 1.6, 0.14); n(0.2, 1.6, 0.2); }],
     nuke:    [1,    () => { n(2, 0.3, 0.7); n(0.1, 3, 0.9); t('triangle', 90, 16, 2.8, 0.9); t('p50', 55, 18, 2.2, 0.18, later(0.3)); }],
+    engine:  [1,    () => { n(0.12, 1.4, 0.35); t('p50', 70, 45, 1.3, 0.2); t('triangle', 55, 40, 1.2, 0.3); }],
     start:   [1,    () => { n(0.15, 1.1, 0.7); t('triangle', 160, 25, 1, 0.8); [262, 392, 523, 784, 1047].forEach((f, i) => t('p25', f, f, 0.09, 0.12, later(i * 0.05))); }],
   };
 
@@ -205,7 +206,9 @@
   };
   SS.sfx = (name) => {
     if (!ctx || muted || SS.quiet || ctx.state !== 'running') return;
-    const [gap, run] = SOUNDS[name];
+    const snd = SOUNDS[name];
+    if (!snd) return;
+    const [gap, run] = snd;
     if (ctx.currentTime - (last[name] || 0) < gap) return;
     last[name] = ctx.currentTime;
     run();
